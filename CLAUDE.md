@@ -27,6 +27,26 @@ modèle.
   `/sdapi/v1/options` annonce le nouveau modèle. Port, hôte et mode admin sont conservés d'une
   configuration à l'autre (`protected_args` dans `koboldcpp.py`) : ils restent dans le lanceur,
   le reste (modèles, couches GPU, `usecuda`, `quiet`) vit dans les `.kcpps`.
+- **Libérer la VRAM** sans fermer le serveur : bouton « Libérer la carte graphique » de la page
+  (`reload_config {"filename": "unload_model"}`), et automatiquement **5 min après la fin de la
+  dernière génération** (`--adminunloadtimeout 300` dans le lanceur). Seules les requêtes POST
+  (générations, traductions) remettent ce délai à zéro, et à leur fin : une retouche de 6 min
+  n'est pas coupée, et la vérification d'état de la page (GET toutes les 30 s) ne l'empêche
+  pas. Modèle déchargé → `sd_model_checkpoint` vaut `"inactive"` ; la page recharge alors le
+  dernier modèle choisi avant de générer (~15 s). KoboldCpp sait se réveiller seul, mais
+  seulement en mode routeur, d'où le rechargement fait par la page.
+- **Conflit avec Ollama** : l'extension mail charge gemma (13 Go) à chaque tri. Si gemma est
+  sur la carte, Qwen-Image se charge quand même mais en grande partie en RAM (+0,4 Go de VRAM
+  seulement, 8 Go de RAM) : génération très lente, RAM saturée. Inversement, gemma déborde si le
+  générateur occupe la carte. Le déchargement à 5 min limite le chevauchement ; sinon
+  `ollama stop gemma-4-26b:iq4xs-texte` (il se recharge à la demande).
+- **Un seul serveur** : le lanceur rouvre seulement la page si un processus `koboldcpp` tourne
+  déjà. Il teste le processus et non le port, qui ne répond qu'après ~15 s de chargement : un
+  double-clic pendant ce délai créait un doublon qui ne prenait pas le port mais chargeait le
+  modèle (13 Go de RAM perdus).
+- ⚠️ **Ne pas modifier `Generer-images.bat` pendant qu'il tourne** : `cmd` relit le fichier au
+  fil de l'exécution ; à l'arrêt de KoboldCpp, il a poursuivi dans la nouvelle version et relancé
+  un serveur. Fermer la fenêtre d'abord.
 - **`--host 127.0.0.1`** : le mode admin n'a pas de mot de passe, il ne doit pas être joignable
   du réseau local (par défaut KoboldCpp écoute sur toutes les interfaces). La page appelle donc
   `127.0.0.1`, pas `localhost` (qui peut se résoudre en IPv6).

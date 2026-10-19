@@ -22,6 +22,10 @@
   .choix button small { display:block; color:var(--doux); font-size:11.5px; }
   .choix button.actif { border-color:var(--accent); outline:1px solid var(--accent); font-weight:600; }
   .choix button:disabled { cursor:wait; }
+  .carteGraphique { font-size:12.5px; color:var(--doux); margin:-6px 0 14px; }
+  .carteGraphique:empty { display:none; }
+  #liberer { background:none; color:var(--doux); border:1px solid var(--bord); padding:4px 10px; font-size:12.5px; }
+  #liberer:hover { color:var(--texte); }
   .onglets { display:flex; gap:6px; margin-bottom:14px; }
   .onglets button { flex:1; background:var(--fond); color:var(--texte); border:1px solid var(--bord); padding:8px; }
   .onglets button.actif { border-color:var(--accent); outline:1px solid var(--accent); font-weight:600; }
@@ -62,6 +66,10 @@
     <div class="choix" id="choixModele" hidden>
       <button data-config="qualite.kcpps">Qualité<small>Qwen-Image · ~2 min · retouche</small></button>
       <button data-config="rapide.kcpps">Rapide<small>Z-Image · ~18 s</small></button>
+    </div>
+    <div class="carteGraphique">
+      <span id="etatCarte"></span>
+      <button id="liberer" hidden title="Rend la mémoire de la carte graphique (pour Ollama, un jeu…). Le modèle se recharge à la génération suivante. Automatique après 5 min sans génération.">Libérer la carte graphique</button>
     </div>
     <div class="onglets">
       <button id="ongletCreer" class="actif">Créer</button>
@@ -131,12 +139,18 @@ let courante = null;
 
 function etat(txt, erreur = false) { $("etat").textContent = txt; $("etat").className = erreur ? "erreur" : ""; }
 
+// Profil du modèle chargé, ou null si aucun (sd_model_checkpoint vaut alors "inactive") :
+// carte libérée par le bouton, ou par KoboldCpp après 5 min sans génération (--adminunloadtimeout).
+let charge = true;
 async function modeleCharge() {
   const o = await (await fetch(SERVEUR + "/sdapi/v1/options", { cache: "no-store" })).json();
-  return PROFILS.find((p) => p.motif.test(o.sd_model_checkpoint || ""));
+  return PROFILS.find((p) => p.motif.test(o.sd_model_checkpoint || "")) || null;
 }
 
 function appliquerProfil() {
+  $("liberer").hidden = !charge || $("choixModele").hidden;
+  $("etatCarte").textContent = charge ? ""
+    : "Carte graphique libérée. Le modèle se rechargera tout seul à la prochaine génération (~15 s de plus).";
   document.querySelectorAll("#choixModele button").forEach((b) => b.classList.toggle("actif", b.dataset.config === profil.config));
   $("ongletRetoucher").disabled = !profil.retouche;
   $("ongletRetoucher").title = profil.retouche ? "" : "La retouche demande la version qualité.";
@@ -146,7 +160,9 @@ function appliquerProfil() {
 
 async function detecterModele() {
   try {
-    profil = (await modeleCharge()) || profil;
+    const p = await modeleCharge();
+    charge = !!p;
+    profil = p || profil;      // déchargé : on garde le dernier choix, rechargé à la génération
     // Bascule possible seulement si le serveur tourne en mode admin avec nos configurations.
     const opts = await (await fetch(SERVEUR + "/api/admin/list_options", { cache: "no-store" })).json();
     $("choixModele").hidden = !PROFILS.every((p) => opts.includes(p.config));
@@ -159,10 +175,10 @@ async function detecterModele() {
 
 // Le mode admin de KoboldCpp décharge le modèle et charge l'autre configuration (~15 s) ;
 // le serveur reste sur le même port, on attend qu'il annonce le nouveau modèle.
-async function basculer(cible) {
-  if (cible.config === profil.config || $("generer").disabled) return;
-  $("generer").disabled = true;
-  document.querySelectorAll("#choixModele button").forEach((b) => (b.disabled = true));
+const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+// Charge une configuration et attend que le serveur annonce son modèle. Lève une erreur sinon.
+async function charger(cible) {
   const debut = Date.now();
   const minuteur = setInterval(() => etat(`Chargement de ${cible.nom}… ${Math.round((Date.now() - debut) / 1000)} s`), 500);
   try {
@@ -170,20 +186,54 @@ async function basculer(cible) {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename: cible.config }),
     })).json();
     if (!r.success) throw new Error("le serveur a refusé le changement de modèle");
-    await new Promise((ok) => setTimeout(ok, 3000));   // laisse le temps de décharger l'ancien
+    await pause(3000);   // laisse le temps de décharger l'ancien
     while (Date.now() - debut < 180000) {
-      try { if ((await modeleCharge())?.config === cible.config) { profil = cible; break; } } catch (e) { /* redémarrage en cours */ }
-      await new Promise((ok) => setTimeout(ok, 1000));
+      try { if ((await modeleCharge())?.config === cible.config) { profil = cible; charge = true; return; } } catch (e) { /* redémarrage en cours */ }
+      await pause(1000);
     }
-    if (profil !== cible) throw new Error("le nouveau modèle n'a pas répondu à temps");
+    throw new Error("le modèle n'a pas répondu à temps");
+  } finally {
+    clearInterval(minuteur);
+  }
+}
+
+function verrouiller(oui) {
+  $("generer").disabled = oui; $("liberer").disabled = oui;
+  document.querySelectorAll("#choixModele button").forEach((b) => (b.disabled = oui));
+}
+
+async function basculer(cible) {
+  if ((cible.config === profil.config && charge) || $("generer").disabled) return;
+  verrouiller(true);
+  const debut = Date.now();
+  try {
+    await charger(cible);
     etat(`${cible.nom} prêt (${Math.round((Date.now() - debut) / 1000)} s).`);
   } catch (e) {
     etat("Changement de modèle impossible : " + e.message, true);
-    try { profil = (await modeleCharge()) || profil; } catch (e2) {}
+    try { const p = await modeleCharge(); charge = !!p; profil = p || profil; } catch (e2) {}
   } finally {
-    clearInterval(minuteur);
-    $("generer").disabled = false;
-    document.querySelectorAll("#choixModele button").forEach((b) => (b.disabled = false));
+    verrouiller(false);
+    appliquerProfil();
+  }
+}
+
+// Décharge le modèle (unload_model) : la VRAM est rendue, le serveur reste lancé.
+async function liberer() {
+  if ($("generer").disabled) return;
+  verrouiller(true);
+  try {
+    const r = await (await fetch(SERVEUR + "/api/admin/reload_config", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename: "unload_model" }),
+    })).json();
+    if (!r.success) throw new Error("refusé par le serveur");
+    etat("Libération de la carte graphique…");
+    for (let i = 0; i < 30 && charge; i++) { await pause(1000); try { charge = !!(await modeleCharge()); } catch (e) {} }
+    etat("");
+  } catch (e) {
+    etat("Impossible de libérer la carte : " + e.message, true);
+  } finally {
+    verrouiller(false);
     appliquerProfil();
   }
 }
@@ -287,8 +337,17 @@ async function generer() {
   if (!prompt) { etat(mode === "retoucher" ? "Écris ce qu'il faut changer." : "Écris d'abord une description."); $("prompt").focus(); return; }
   const [width, height] = mode === "retoucher" ? [source.w, source.h]
     : document.querySelector("input[name=format]:checked").value.split("x").map(Number);
+  verrouiller(true);
+  // Modèle déchargé (bouton ou délai d'inactivité) : on recharge le dernier choisi avant de générer.
+  try {
+    if (!(await modeleCharge())) { charge = false; appliquerProfil(); await charger(profil); appliquerProfil(); }
+  } catch (e) {
+    etat("Impossible de recharger le modèle : " + e.message +
+      ". Si Ollama occupe la carte graphique, ferme-le ou attends qu'il libère la mémoire.", true);
+    verrouiller(false); appliquerProfil();
+    return;
+  }
   const estime = profil.duree[mode];
-  $("generer").disabled = true;
   const debut = Date.now();
   const minuteur = setInterval(() => {
     const ecoule = Math.round((Date.now() - debut) / 1000);
@@ -319,7 +378,7 @@ async function generer() {
       : "Échec : " + e.message, true);
   } finally {
     clearInterval(minuteur);
-    $("generer").disabled = false;
+    verrouiller(false);
   }
 }
 
@@ -332,6 +391,9 @@ function enregistrer() {
 document.querySelectorAll("#choixModele button").forEach((b) => {
   b.onclick = () => basculer(PROFILS.find((p) => p.config === b.dataset.config));
 });
+$("liberer").onclick = liberer;
+// Suit le déchargement automatique ; une lecture (GET) ne remet pas le délai d'inactivité à zéro.
+setInterval(() => { if (!$("generer").disabled) detecterModele(); }, 30000);
 $("ongletCreer").onclick = () => choisirMode("creer");
 $("ongletRetoucher").onclick = () => choisirMode("retoucher");
 $("generer").onclick = generer;
