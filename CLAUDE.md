@@ -1,50 +1,86 @@
 # Génération d'images en local
 
-Texte → image sur la RTX 5060 Ti, sans installation : **KoboldCpp** (un seul exécutable, moteur
-stable-diffusion.cpp) et le modèle **Z-Image Turbo** (Alibaba Tongyi, 6B). Remplace InvokeAI,
-trop lourd et trop complexe pour un usage ponctuel.
+Création et retouche d'images sur la RTX 5060 Ti, sans installation : **KoboldCpp** (un seul
+exécutable, moteur stable-diffusion.cpp) et deux modèles au choix. Remplace InvokeAI, trop
+lourd et trop complexe pour un usage ponctuel.
 
 François ne connaît pas la génération d'images : l'interface doit rester « une phrase, un
-bouton ». Les réglages techniques sont fixés ici, pas demandés à l'utilisateur.
+bouton ». Les réglages techniques sont fixés ici, pas demandés à l'utilisateur. Il génère
+rarement : **la qualité prime sur le temps de génération**.
+
+| Lanceur | Modèle | Création | Retouche | Usage |
+|---|---|---|---|---|
+| `Generer-images.bat` (raccourci bureau) | **Qwen-Image 2.1** Q8 | ~2 min | ~5-6 min | par défaut : le plus fidèle au prompt, sait retoucher |
+| `Generer-images-rapide.bat` | Z-Image Turbo Q8 | ~18 s | — | brouillons, essais d'idées |
+
+Un seul à la fois (même port 5001, et la VRAM ne suffit pas pour deux).
 
 ## Lancer
 
 Raccourci bureau « Générer des images » → `Generer-images.bat` (fenêtre réduite). Le serveur
-charge le modèle, puis ouvre **`generer.html`** : une description, un format, un bouton. **Fermer
-la fenêtre de commande arrête le serveur** et libère la VRAM — à faire avant de relancer Ollama
-sur un gros modèle : les deux ensemble ne tiennent pas dans 16 Go.
+charge le modèle, puis ouvre **`generer.html`**. **Fermer la fenêtre de commande arrête le
+serveur** et libère la VRAM — à faire avant de relancer Ollama sur un gros modèle.
 
-- `generer.html` est la page maison, en français, qui fixe les réglages du modèle et n'expose que
-  les formats (ratio et résolution affichés). Ouverte en `file://` : KoboldCpp accepte l'origine
-  `null` (CORS). Pour la piloter dans le navigateur de Claude, la servir en HTTP
-  (`python -m http.server`), le panneau ne manipule pas les fichiers locaux.
+- `generer.html` est la page maison, en français. Elle lit le modèle chargé
+  (`/sdapi/v1/options`) et applique ses réglages (`PROFILS`). Onglet **Créer** : description +
+  format (ratio et résolution affichés). Onglet **Retoucher** : image (clic, glisser ou
+  Ctrl + V) + consigne ; « Retoucher cette image » enchaîne sur un résultat. Grisé avec Z-Image.
+- Ouverte en `file://` : KoboldCpp accepte l'origine `null` (CORS). Pour la piloter dans le
+  navigateur de Claude, la servir en HTTP (`python -m http.server`) : le panneau ne manipule pas
+  les fichiers locaux.
 - La page Stable UI de KoboldCpp (`http://localhost:5001/sdui`) existe toujours, mais ses valeurs
-  par défaut sont codées en dur pour les anciens modèles (20 étapes, 512×512, CFG 5) : mauvais
-  résultats avec Z-Image Turbo si on ne les change pas.
-- `Generer-images.bat` doit rester en **ASCII et fins de ligne CRLF** : un accent ou des fins
-  de ligne LF font sauter des lignes à `cmd` (« koboldcpp.exe n'est pas reconnu »).
+  par défaut sont codées en dur (20 étapes, 512×512, CFG 5) : mauvais pour nos deux modèles.
+- Les `.bat` doivent rester en **ASCII et fins de ligne CRLF** (`.gitattributes`) : un accent
+  ou des fins de ligne LF font sauter des lignes à `cmd` (« koboldcpp.exe n'est pas reconnu »).
 - `koboldcpp.exe` lance un processus enfant : pour l'arrêter à la main, tuer **tous** les
   processus `koboldcpp`, sinon l'enfant garde le port 5001 et la VRAM.
+- `/sdapi/v1/progress` reste à zéro pendant la génération : la page affiche le temps écoulé et
+  une estimation par modèle (`PROFILS[].duree`).
 
-## Réglages qui comptent (Z-Image Turbo)
+## Traduction automatique en anglais
 
-| Réglage | Valeur | Pourquoi |
+Les deux encodeurs comprennent mal le français, vérifié sur le même prompt :
+« une cerise sur un gâteau » → des fraises (Z-Image), un gâteau sans cerise (Qwen-Image) ;
+en anglais, une cerise dans les deux cas. `generer.html` fait donc traduire la description par
+**Qwen3-4B**, chargé comme modèle de texte (`--model`, `/v1/chat/completions`, < 1 s).
+
+- Le texte **entre guillemets** est à écrire dans l'image : il est remplacé par des repères
+  `[[1]]` avant la traduction puis remis tel quel (le traducteur le traduisait malgré la
+  consigne : « Robots & impression 3D » → "Robots & 3D printing"). Repère perdu → description
+  envoyée sans traduction.
+- La traduction s'affiche sous le bouton (« Envoyé au modèle : … »).
+
+## Mémoire (16 Go de VRAM, RAM juste à cause de la VM Hyper-V)
+
+| | VRAM | Où tournent les morceaux |
 |---|---|---|
-| Étapes | **8** | modèle distillé « Turbo » : plus d'étapes n'améliore rien |
-| CFG | **1** | idem, au-delà l'image brûle |
-| Échantillonneur | euler | celui prévu par le modèle |
-| Taille | ~1 Mpx, multiples de 16 (1024×1024, 1248×832, 1344×768…) | résolution native. Au-delà, KoboldCpp ramène la taille à ~1 Mpx (1536×1024 → 1248×832) : pour plus grand, il faudrait un agrandisseur (`--sdupscaler`) |
-| Prompt | phrase naturelle, français accepté | pas besoin des listes de mots-clés des anciens modèles |
-| Prompt négatif | vide | ignoré à CFG 1 |
+| Qwen-Image | ~10 Go au repos, **~15,2 Go au pic d'une retouche** | diffusion + VAE sur la carte ; encodeur Qwen3-VL sur le processeur (par défaut de KoboldCpp) ; traducteur Qwen3-4B **Q4 sur le processeur** (`--gpulayers 0`) |
+| Z-Image | ~13,4 Go en génération | tout sur la carte, traducteur Qwen3-4B Q8 compris (le même fichier sert d'encodeur, chargé deux fois par deux moteurs) |
 
-**Traduction automatique en anglais** : l'encodeur de Z-Image comprend mal le français
-(« une cerise sur un gâteau » → des fraises ; « a cake with a single cherry on top » → une
-cerise, vérifié). `generer.html` fait donc traduire la description par le même Qwen3-4B,
-chargé aussi comme modèle de texte (`--model`, `/v1/chat/completions`, ~0,5 s), en gardant tel
-quel le texte entre guillemets. La traduction s'affiche sous le bouton. VRAM : ~13,4 Go en
-pleine génération avec les deux rôles chargés (16 Go sur la carte).
+⚠️ Avec `--gpulayers 0`, KoboldCpp désactive CUDA pour **tout**, image comprise (15,5 Go en
+RAM, carte vide) : **`--usecuda` est indispensable** dans le lanceur Qwen-Image.
 
-Le modèle écrit très bien le texte demandé « entre guillemets », mais recopie volontiers
+Le temps d'une retouche vient de la diffusion (8,9 s/étape contre 3,6 en création : l'image de
+référence allonge la séquence), pas de l'encodeur : le passer sur la carte ne gagnerait rien et
+ne tiendrait pas.
+
+## Réglages par modèle
+
+| | Qwen-Image 2.1 | Z-Image Turbo |
+|---|---|---|
+| Étapes | **30** | **8** (distillé : plus n'améliore rien) |
+| CFG | **6** | **1** (au-delà l'image brûle) |
+| Échantillonneur | euler | euler |
+| Taille | ~1 Mpx, **multiples de 32** | ~1 Mpx, multiples de 16 |
+| Retouche | image en `extra_images` (base64) + consigne dans `prompt` | non |
+
+Les formats de la page (1024×1024, 1248×832, 832×1248, 1344×768, 768×1344) conviennent aux deux.
+En retouche, la sortie garde les proportions de l'image d'origine, ramenée à ~1 Mpx et aux
+multiples de 32 (l'image est redimensionnée dans le navigateur avant l'envoi). Au-delà d'~1 Mpx,
+KoboldCpp réduit la taille (1536×1024 → 1248×832) : pour plus grand, il faudrait un agrandisseur
+(`--sdupscaler`).
+
+Les modèles écrivent bien le texte demandé « entre guillemets », mais Z-Image recopie volontiers
 d'autres mots de la description (« site web pour un informaticien » → un écran marqué
 « Inuornaticient ») ou invente des sous-titres. Décrire la scène sans mots parasites.
 
@@ -52,21 +88,27 @@ d'autres mots de la description (« site web pour un informaticien » → un éc
 
 | Fichier | Rôle | Source |
 |---|---|---|
-| `koboldcpp.exe` | serveur + interface web | <https://github.com/LostRuins/koboldcpp/releases> (vérifier le SHA-256 publié par GitHub : `C:\PROJETS` est exclu de l'antivirus) |
-| `models/z_image_turbo-Q8_0.gguf` | modèle de diffusion | `leejet/Z-Image-Turbo-GGUF` |
-| `models/Qwen3-4B-Instruct-2507-Q8_0.gguf` | encodeur de texte | `unsloth/Qwen3-4B-Instruct-2507-GGUF` |
-| `models/ae.safetensors` | VAE (celui de FLUX.1) | `camenduru/FLUX.1-dev` (miroir non restreint) |
+| `koboldcpp.exe` | serveur + interfaces web | <https://github.com/LostRuins/koboldcpp/releases> (vérifier le SHA-256 publié par GitHub : `C:\PROJETS` est exclu de l'antivirus) |
+| `models/qwen_image_2.1-Q8_0.gguf` | Qwen-Image : diffusion | `leejet/Qwen-Image-2.1-GGUF` |
+| `models/Qwen3VL-8B-Instruct-Q4_K_M.gguf` | Qwen-Image : encodeur de texte | `Qwen/Qwen3-VL-8B-Instruct-GGUF` |
+| `models/mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf` | Qwen-Image : vision (indispensable à la retouche, `--sdclip1`) | idem |
+| `models/qwen_image_2.1_vae_bf16.safetensors` | Qwen-Image : VAE (propre à la 2.1, non interchangeable) | `Comfy-Org/Qwen-Image-2.1`, dossier `vae/` |
+| `models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf` | traducteur (version qualité) | `unsloth/Qwen3-4B-Instruct-2507-GGUF` |
+| `models/z_image_turbo-Q8_0.gguf` | Z-Image : diffusion | `leejet/Z-Image-Turbo-GGUF` |
+| `models/Qwen3-4B-Instruct-2507-Q8_0.gguf` | Z-Image : encodeur **et** traducteur | `unsloth/Qwen3-4B-Instruct-2507-GGUF` |
+| `models/ae.safetensors` | Z-Image : VAE (celui de FLUX.1) | `camenduru/FLUX.1-dev` (miroir non restreint) |
 
 Uniquement des formats **GGUF / safetensors** : de la donnée pure, rien d'exécuté au
 chargement. Ne jamais ajouter de `.ckpt` / `.pt` / `.bin` PyTorch (pickle, peut contenir du
 code) — d'autant que le dossier n'est pas scanné.
 
-Gabarits officiels KoboldCpp (autres modèles, réglages de référence) :
-<https://huggingface.co/koboldcpp/kcppt> — `flux2-klein-9b`, `Qwen-Image-2.1` (génération et
-retouche d'image), etc. Les quantifications y sont en Q4 ; ici on a pris Q8 pour la qualité.
+Références : doc Qwen-Image 2.1 de stable-diffusion.cpp
+(<https://github.com/leejet/stable-diffusion.cpp/blob/master/docs/qwen_image_2.1.md>, existe aussi
+en version Turbo 8 étapes) ; gabarits KoboldCpp <https://huggingface.co/koboldcpp/kcppt>
+(`flux2-klein-9b`, `Qwen-Image-2.1`…, en Q4 : ici Q8 pour la qualité).
 
 ## API (pour scripter)
 
 Compatible Automatic1111 : `POST http://localhost:5001/sdapi/v1/txt2img` avec
-`{"prompt": "...", "steps": 8, "cfg_scale": 1, "width": 1024, "height": 1024}` → image en
-base64 dans `images[0]`.
+`{"prompt": "...", "steps": 30, "cfg_scale": 6, "width": 1024, "height": 1024}` → image en
+base64 dans `images[0]`. Retouche : ajouter `"extra_images": ["<png en base64>"]`.

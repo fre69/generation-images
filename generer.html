@@ -16,7 +16,12 @@
   @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
   h1 { font-size:20px; margin:0 0 4px; }
   .carte { background:var(--carte); border:1px solid var(--bord); border-radius:12px; padding:18px; }
-  textarea { width:100%; min-height:150px; resize:vertical; padding:10px; border-radius:8px; border:1px solid var(--bord);
+  #modele { font-size:12.5px; color:var(--doux); margin-bottom:12px; }
+  .onglets { display:flex; gap:6px; margin-bottom:14px; }
+  .onglets button { flex:1; background:var(--fond); color:var(--texte); border:1px solid var(--bord); padding:8px; }
+  .onglets button.actif { border-color:var(--accent); outline:1px solid var(--accent); font-weight:600; }
+  .onglets button:disabled { opacity:.45; cursor:not-allowed; }
+  textarea { width:100%; min-height:130px; resize:vertical; padding:10px; border-radius:8px; border:1px solid var(--bord);
              background:var(--fond); color:var(--texte); font:inherit; }
   .aide { color:var(--doux); font-size:13px; margin:6px 0 14px; }
   .formats { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin-bottom:14px; }
@@ -25,6 +30,10 @@
   .formats input { display:none; }
   .formats input:checked + span { font-weight:600; }
   .formats label:has(input:checked) { border-color:var(--accent); outline:1px solid var(--accent); }
+  #source { border:2px dashed var(--bord); border-radius:8px; padding:12px; text-align:center; cursor:pointer;
+            color:var(--doux); font-size:14px; margin-bottom:12px; }
+  #source.survol { border-color:var(--accent); }
+  #source img { max-width:100%; max-height:220px; border-radius:6px; display:block; margin:0 auto 6px; }
   button { font:inherit; border:0; border-radius:8px; padding:12px 16px; cursor:pointer; }
   #generer { width:100%; background:var(--accent); color:var(--accent-texte); font-weight:600; font-size:17px; }
   #generer:disabled { opacity:.5; cursor:wait; }
@@ -33,7 +42,7 @@
   .resultat { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:420px; }
   .resultat img { max-width:100%; max-height:75vh; border-radius:8px; }
   .vide { color:var(--doux); }
-  .actions { margin-top:12px; display:flex; gap:8px; }
+  .actions { margin-top:12px; display:flex; flex-wrap:wrap; gap:8px; }
   .actions button { background:var(--fond); color:var(--texte); border:1px solid var(--bord); }
   #historique { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; }
   #historique img { width:72px; height:72px; object-fit:cover; border-radius:6px; cursor:pointer; border:2px solid transparent; }
@@ -44,13 +53,23 @@
 <main>
   <section class="carte">
     <h1>Générer une image</h1>
-    <div class="aide">Décris l'image en une ou deux phrases, en français. Précise le style si besoin :
-      « photo réaliste », « dessin animé », « aquarelle », « affiche rétro »…</div>
-    <textarea id="prompt" placeholder="Un âne gris dans un pré au coucher du soleil, photo réaliste"></textarea>
-    <div class="aide">Ctrl + Entrée pour lancer. Pour écrire un texte dans l'image, mets-le « entre guillemets » ;
-      sinon le modèle peut recopier n'importe quel mot de la description.</div>
-    <!-- Tailles multiples de 16, autour d'un mégapixel : la résolution native du modèle. -->
-    <div class="formats">
+    <div id="modele">Connexion au générateur…</div>
+    <div class="onglets">
+      <button id="ongletCreer" class="actif">Créer</button>
+      <button id="ongletRetoucher">Retoucher une image</button>
+    </div>
+
+    <div id="zoneRetouche" hidden>
+      <div id="source" tabindex="0">Clique, glisse une image ici ou colle-la (Ctrl + V).</div>
+      <input type="file" id="fichier" accept="image/*" hidden>
+    </div>
+
+    <div class="aide" id="aideTexte"></div>
+    <textarea id="prompt"></textarea>
+    <div class="aide">Ctrl + Entrée pour lancer. Pour écrire un texte dans l'image, mets-le « entre guillemets ».</div>
+
+    <!-- Tailles multiples de 32 (exigé par Qwen-Image), autour d'un mégapixel : la résolution native. -->
+    <div class="formats" id="formats">
       <label><input type="radio" name="format" value="1024x1024" checked><span>Carré</span><small>1:1 · 1024×1024</small></label>
       <label><input type="radio" name="format" value="1248x832"><span>Paysage</span><small>3:2 · 1248×832</small></label>
       <label><input type="radio" name="format" value="832x1248"><span>Portrait</span><small>2:3 · 832×1248</small></label>
@@ -67,39 +86,123 @@
     <div class="actions" id="actions" hidden>
       <button id="enregistrer">Enregistrer l'image</button>
       <button id="refaire">Autre version</button>
+      <button id="retoucherResultat">Retoucher cette image</button>
     </div>
     <div id="historique"></div>
   </section>
 </main>
 
 <script>
-// Réglages propres à Z-Image Turbo (modèle distillé) : ne pas les exposer, voir CLAUDE.md.
 const SERVEUR = "http://localhost:5001";
-const REGLAGES = { steps: 8, cfg_scale: 1, sampler_name: "euler" };
-// L'encodeur de Z-Image comprend mal le français (« une cerise sur un gâteau » → des fraises) :
-// la description est d'abord traduite en anglais par Qwen3-4B, chargé comme modèle de texte.
-const CONSIGNE_TRADUCTION = "Translate the user's image description into English. Keep every detail, " +
-  "quantity, color and style exactly; add nothing, remove nothing. Text inside quotation marks " +
-  "(« », \" \") must stay in its original language, with its quotation marks. " +
-  "If the description is already in English, return it unchanged. Reply with the English text only.";
 
-async function traduire(texte) {
-  try {
-    const r = await fetch(SERVEUR + "/v1/chat/completions", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: [{ role: "system", content: CONSIGNE_TRADUCTION }, { role: "user", content: texte }],
-        temperature: 0, max_tokens: 400 }),
-    });
-    const d = await r.json();
-    return d.choices?.[0]?.message?.content?.trim() || texte;
-  } catch (e) { return texte; }   // pas de modèle de texte chargé : on envoie tel quel
-}
+// Réglages propres à chaque modèle, choisis d'après celui que le lanceur a chargé (voir CLAUDE.md).
+// duree : estimation affichée pendant l'attente, en secondes.
+const PROFILS = [
+  { motif: /qwen_image/i, nom: "Qwen-Image 2.1 · qualité", steps: 30, cfg_scale: 6, retouche: true,
+    duree: { creer: 130, retoucher: 300 } },
+  { motif: /z_image/i, nom: "Z-Image Turbo · rapide", steps: 8, cfg_scale: 1, retouche: false,
+    duree: { creer: 18, retoucher: 0 } },
+];
+let profil = PROFILS[1];
+let mode = "creer";
+let source = null;           // image à retoucher : { src, w, h }
+
+// Les encodeurs comprennent mal le français (« une cerise sur un gâteau » → des fraises) :
+// la description est d'abord traduite en anglais par Qwen3-4B, chargé comme modèle de texte.
+const CONSIGNE_TRADUCTION = "Translate the user's image description or editing instruction into English. " +
+  "Keep every detail, quantity, color and style exactly; add nothing, remove nothing. Keep placeholders such " +
+  "as [[1]] exactly as they are, at the right place. If the text is already in English, return it unchanged. " +
+  "Reply with the English text only.";
 
 const $ = (id) => document.getElementById(id);
-const images = [];          // { src, prompt, nom } de la session
 let courante = null;
 
 function etat(txt, erreur = false) { $("etat").textContent = txt; $("etat").className = erreur ? "erreur" : ""; }
+
+async function detecterModele() {
+  try {
+    const o = await (await fetch(SERVEUR + "/sdapi/v1/options")).json();
+    profil = PROFILS.find((p) => p.motif.test(o.sd_model_checkpoint || "")) || profil;
+    $("modele").textContent = "Modèle : " + profil.nom;
+  } catch (e) {
+    $("modele").textContent = "Générateur injoignable : lance « Générer des images » depuis le bureau.";
+  }
+  $("ongletRetoucher").disabled = !profil.retouche;
+  $("ongletRetoucher").title = profil.retouche ? "" : "La retouche demande la version qualité (Generer-images.bat).";
+}
+
+function choisirMode(m) {
+  mode = m;
+  $("ongletCreer").classList.toggle("actif", m === "creer");
+  $("ongletRetoucher").classList.toggle("actif", m === "retoucher");
+  $("zoneRetouche").hidden = m !== "retoucher";
+  $("formats").hidden = m === "retoucher";
+  $("generer").textContent = m === "retoucher" ? "Retoucher" : "Générer";
+  $("aideTexte").textContent = m === "retoucher"
+    ? "Dis ce qu'il faut changer, en français : « enlève le texte en bas », « remplace le ciel par un coucher de soleil », « mets le robot en bleu »…"
+    : "Décris l'image en une ou deux phrases, en français. Précise le style si besoin : « photo réaliste », « dessin animé », « aquarelle », « affiche rétro »…";
+  $("prompt").placeholder = m === "retoucher" ? "Enlève le texte dans le cadre blanc en bas" : "Un âne gris dans un pré au coucher du soleil, photo réaliste";
+}
+
+// Taille de sortie d'une retouche : même proportion que l'image d'origine, ~1 Mpx, multiples de 32.
+function tailleRetouche(w, h) {
+  const r = w / h, aire = 1024 * 1024;
+  const arrondi = (x) => Math.max(256, Math.round(x / 32) * 32);
+  return [arrondi(Math.sqrt(aire * r)), arrondi(Math.sqrt(aire / r))];
+}
+
+// Redimensionne l'image d'origine à la taille de sortie : envoi léger, proportions identiques.
+function preparerSource(src) {
+  return new Promise((ok, ko) => {
+    const img = new Image();
+    img.onload = () => {
+      const [w, h] = tailleRetouche(img.naturalWidth, img.naturalHeight);
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      c.getContext("2d").drawImage(img, 0, 0, w, h);
+      ok({ src: c.toDataURL("image/png"), w, h, origine: `${img.naturalWidth}×${img.naturalHeight}` });
+    };
+    img.onerror = () => ko(new Error("image illisible"));
+    img.src = src;
+  });
+}
+
+async function definirSource(src) {
+  try {
+    source = await preparerSource(src);
+    $("source").innerHTML = `<img src="${source.src}" alt="Image à retoucher">` +
+      `Image d'origine ${source.origine} → retouchée en ${source.w}×${source.h}. Clique pour en changer.`;
+  } catch (e) { etat("Impossible de lire cette image.", true); }
+}
+
+function lireFichier(f) {
+  if (!f || !f.type.startsWith("image/")) return;
+  const lecteur = new FileReader();
+  lecteur.onload = () => definirSource(lecteur.result);
+  lecteur.readAsDataURL(f);
+}
+
+// Le texte entre guillemets est à écrire tel quel dans l'image : le traducteur le traduisait
+// malgré la consigne (« Robots & impression 3D » → "Robots & 3D printing"). On le remplace par
+// des repères [[1]], [[2]]… avant la traduction, puis on le remet entre guillemets droits.
+async function traduire(texte) {
+  const citations = [];
+  const protege = texte.replace(/«\s*([^»]*?)\s*»|“([^”]*)”|"([^"]*)"/g, (_, a, b, c) => {
+    citations.push(a ?? b ?? c); return `[[${citations.length}]]`;
+  });
+  try {
+    const r = await fetch(SERVEUR + "/v1/chat/completions", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: [{ role: "system", content: CONSIGNE_TRADUCTION }, { role: "user", content: protege }],
+        temperature: 0, max_tokens: 400 }),
+    });
+    const d = await r.json();
+    let anglais = d.choices?.[0]?.message?.content?.trim();
+    if (!anglais) return texte;
+    citations.forEach((t, i) => { anglais = anglais.split(`[[${i + 1}]]`).join(`"${t}"`); });
+    // Repère perdu par le traducteur : on renonce à la traduction plutôt que de perdre le texte.
+    return /\[\[\d+\]\]/.test(anglais) || citations.some((t) => !anglais.includes(`"${t}"`)) ? texte : anglais;
+  } catch (e) { return texte; }   // pas de modèle de texte chargé : on envoie tel quel
+}
 
 function nomFichier(prompt) {
   const d = new Date(), p = (n) => String(n).padStart(2, "0");
@@ -115,34 +218,44 @@ function afficher(img) {
   el.src = img.src; el.alt = img.prompt;
   $("resultat").appendChild(el);
   $("actions").hidden = false;
+  $("retoucherResultat").hidden = !profil.retouche;
   document.querySelectorAll("#historique img").forEach((m) => m.classList.toggle("actif", m.dataset.src === img.src));
 }
 
+function fmtDuree(s) { return s >= 60 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s` : `${s} s`; }
+
 async function generer() {
   const prompt = $("prompt").value.trim();
-  if (!prompt) { etat("Écris d'abord une description."); $("prompt").focus(); return; }
-  const [width, height] = document.querySelector("input[name=format]:checked").value.split("x").map(Number);
+  if (mode === "retoucher" && !source) { etat("Choisis d'abord l'image à retoucher."); return; }
+  if (!prompt) { etat(mode === "retoucher" ? "Écris ce qu'il faut changer." : "Écris d'abord une description."); $("prompt").focus(); return; }
+  const [width, height] = mode === "retoucher" ? [source.w, source.h]
+    : document.querySelector("input[name=format]:checked").value.split("x").map(Number);
+  const estime = profil.duree[mode];
   $("generer").disabled = true;
   const debut = Date.now();
-  const minuteur = setInterval(() => etat(`Génération en cours… ${Math.round((Date.now() - debut) / 1000)} s`), 500);
+  const minuteur = setInterval(() => {
+    const ecoule = Math.round((Date.now() - debut) / 1000);
+    etat(`${mode === "retoucher" ? "Retouche" : "Génération"} en cours… ${fmtDuree(ecoule)}` +
+      (estime > 30 ? ` (compter environ ${fmtDuree(estime)})` : ""));
+  }, 500);
   try {
     const anglais = await traduire(prompt);
     $("envoye").textContent = anglais !== prompt ? "Envoyé au modèle : " + anglais : "";
+    const corps = { prompt: anglais, width, height, seed: -1, steps: profil.steps, cfg_scale: profil.cfg_scale, sampler_name: "euler" };
+    if (mode === "retoucher") corps.extra_images = [source.src.split(",")[1]];
     const r = await fetch(SERVEUR + "/sdapi/v1/txt2img", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: anglais, width, height, seed: -1, ...REGLAGES }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps),
     });
     if (!r.ok) throw new Error("le serveur a répondu " + r.status);
     const d = await r.json();
     if (!d.images || !d.images[0]) throw new Error("aucune image reçue");
-    const img = { src: "data:image/png;base64," + d.images[0], prompt, nom: nomFichier(prompt) };
-    images.unshift(img);
+    const img = { src: "data:image/png;base64," + d.images[0], prompt, nom: nomFichier(prompt), mode, source };
     const vignette = document.createElement("img");
     vignette.src = img.src; vignette.dataset.src = img.src; vignette.title = prompt;
     vignette.onclick = () => afficher(img);
     $("historique").prepend(vignette);
     afficher(img);
-    etat(`Terminé en ${Math.round((Date.now() - debut) / 1000)} s — image de ${width}×${height} px.`);
+    etat(`Terminé en ${fmtDuree(Math.round((Date.now() - debut) / 1000))} — image de ${width}×${height} px.`);
   } catch (e) {
     etat(e instanceof TypeError
       ? "Le générateur ne répond pas : relance « Générer des images » depuis le bureau."
@@ -159,10 +272,35 @@ function enregistrer() {
   a.href = courante.src; a.download = courante.nom; a.click();
 }
 
+$("ongletCreer").onclick = () => choisirMode("creer");
+$("ongletRetoucher").onclick = () => choisirMode("retoucher");
 $("generer").onclick = generer;
-$("refaire").onclick = () => { if (courante) $("prompt").value = courante.prompt; generer(); };
 $("enregistrer").onclick = enregistrer;
+$("refaire").onclick = () => {
+  if (!courante) return;
+  $("prompt").value = courante.prompt;
+  choisirMode(courante.mode);
+  if (courante.mode === "retoucher") source = courante.source;
+  generer();
+};
+$("retoucherResultat").onclick = () => {
+  if (!courante) return;
+  choisirMode("retoucher"); definirSource(courante.src);
+  $("prompt").value = ""; $("prompt").focus();
+};
+$("source").onclick = () => $("fichier").click();
+$("fichier").onchange = (e) => lireFichier(e.target.files[0]);
+$("source").addEventListener("dragover", (e) => { e.preventDefault(); $("source").classList.add("survol"); });
+$("source").addEventListener("dragleave", () => $("source").classList.remove("survol"));
+$("source").addEventListener("drop", (e) => { e.preventDefault(); $("source").classList.remove("survol"); lireFichier(e.dataTransfer.files[0]); });
+document.addEventListener("paste", (e) => {
+  const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith("image/"));
+  if (f && profil.retouche) { e.preventDefault(); choisirMode("retoucher"); lireFichier(f); }
+});
 document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.ctrlKey && !$("generer").disabled) generer(); });
+
+choisirMode("creer");
+detecterModele();
 $("prompt").focus();
 </script>
 </body>
