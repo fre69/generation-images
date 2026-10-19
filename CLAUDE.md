@@ -37,6 +37,13 @@ sur un gros modèle : les deux ensemble ne tiennent pas dans 16 Go.
 | Prompt | phrase naturelle, français accepté | pas besoin des listes de mots-clés des anciens modèles |
 | Prompt négatif | vide | ignoré à CFG 1 |
 
+**Traduction automatique en anglais** : l'encodeur de Z-Image comprend mal le français
+(« une cerise sur un gâteau » → des fraises ; « a cake with a single cherry on top » → une
+cerise, vérifié). `generer.html` fait donc traduire la description par le même Qwen3-4B,
+chargé aussi comme modèle de texte (`--model`, `/v1/chat/completions`, ~0,5 s), en gardant tel
+quel le texte entre guillemets. La traduction s'affiche sous le bouton. VRAM : ~13,4 Go en
+pleine génération avec les deux rôles chargés (16 Go sur la carte).
+
 Le modèle écrit très bien le texte demandé « entre guillemets », mais recopie volontiers
 d'autres mots de la description (« site web pour un informaticien » → un écran marqué
 « Inuornaticient ») ou invente des sous-titres. Décrire la scène sans mots parasites.
