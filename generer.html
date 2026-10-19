@@ -503,6 +503,14 @@ document.querySelectorAll("#choixModele button").forEach((b) => {
   b.onclick = () => basculer(PROFILS.find((p) => p.config === b.dataset.config));
 });
 $("liberer").onclick = liberer;
+// Onglet fermé (ou rechargé) : carte libérée tout de suite, sauf pendant un travail (génération,
+// agrandissement, chargement) que la fermeture ne doit pas interrompre ; le délai de 5 min du
+// serveur prend alors le relais. sendBeacon est le seul envoi qui part pendant la fermeture ;
+// KoboldCpp lit le JSON même en text/plain.
+window.addEventListener("pagehide", () => {
+  if (enPlace && !$("generer").disabled)
+    navigator.sendBeacon(SERVEUR + "/api/admin/reload_config", JSON.stringify({ filename: "unload_model" }));
+});
 $("agrandirResultat").onclick = () => agrandirResultat();
 $("agrandirSource").onclick = agrandirSource;
 // Taille obtenue avec la case cochée, selon le format (ou l'image à retoucher).

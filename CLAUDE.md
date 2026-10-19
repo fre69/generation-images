@@ -42,6 +42,11 @@ modèle.
   pas. Modèle déchargé → `sd_model_checkpoint` vaut `"inactive"` ; la page recharge alors le
   dernier modèle choisi avant de générer (~15 s). KoboldCpp sait se réveiller seul, mais
   seulement en mode routeur, d'où le rechargement fait par la page.
+- **Onglet fermé** (ou rechargé) : la page envoie `unload_model` par `navigator.sendBeacon`
+  sur `pagehide` (seul envoi qui aboutit pendant la fermeture ; KoboldCpp lit le JSON même en
+  `text/plain`). Pas pendant un travail (génération, agrandissement, chargement) : la fermeture
+  ne doit rien interrompre, le délai de 5 min prend le relais. Vérifié par navigation ; le
+  panneau navigateur de Claude ne déclenche pas `pagehide` quand il ferme un onglet, Firefox si.
 - **Conflit avec Ollama** : l'extension mail charge gemma (13 Go) à chaque tri. Si gemma est
   sur la carte, Qwen-Image se charge quand même mais en grande partie en RAM (+0,4 Go de VRAM
   seulement, 8 Go de RAM) : génération très lente, RAM saturée. Inversement, gemma déborde si le
