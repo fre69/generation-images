@@ -8,23 +8,35 @@ François ne connaît pas la génération d'images : l'interface doit rester « 
 bouton ». Les réglages techniques sont fixés ici, pas demandés à l'utilisateur. Il génère
 rarement : **la qualité prime sur le temps de génération**.
 
-| Lanceur | Modèle | Création | Retouche | Usage |
-|---|---|---|---|---|
-| `Generer-images.bat` (raccourci bureau) | **Qwen-Image 2.1** Q8 | ~2 min | ~5-6 min | par défaut : le plus fidèle au prompt, sait retoucher |
-| `Generer-images-rapide.bat` | Z-Image Turbo Q8 | ~18 s | — | brouillons, essais d'idées |
-
-Un seul à la fois (même port 5001, et la VRAM ne suffit pas pour deux).
+| Choix dans la page | Configuration | Modèle | Création | Retouche | Usage |
+|---|---|---|---|---|---|
+| **Qualité** (au démarrage) | `configs/qualite.kcpps` | Qwen-Image 2.1 Q8 | ~2 min | ~5-6 min | le plus fidèle au prompt, sait retoucher |
+| **Rapide** | `configs/rapide.kcpps` | Z-Image Turbo Q8 | ~18 s | — | brouillons, essais d'idées |
 
 ## Lancer
 
 Raccourci bureau « Générer des images » → `Generer-images.bat` (fenêtre réduite). Le serveur
-charge le modèle, puis ouvre **`generer.html`**. **Fermer la fenêtre de commande arrête le
-serveur** et libère la VRAM — à faire avant de relancer Ollama sur un gros modèle.
+démarre sur la configuration qualité, puis ouvre **`generer.html`**. **Fermer la fenêtre de
+commande arrête le serveur** et libère la VRAM — à faire avant de relancer Ollama sur un gros
+modèle.
 
+- **Bascule de modèle à chaud** : le lanceur démarre KoboldCpp en mode admin
+  (`--admin --admindir configs`). Les boutons Qualité / Rapide de la page appellent
+  `POST /api/admin/reload_config {"filename": "rapide.kcpps"}` : KoboldCpp décharge le modèle et
+  recharge l'autre configuration (~11 s), sur le même port ; la page attend que
+  `/sdapi/v1/options` annonce le nouveau modèle. Port, hôte et mode admin sont conservés d'une
+  configuration à l'autre (`protected_args` dans `koboldcpp.py`) : ils restent dans le lanceur,
+  le reste (modèles, couches GPU, `usecuda`, `quiet`) vit dans les `.kcpps`.
+- **`--host 127.0.0.1`** : le mode admin n'a pas de mot de passe, il ne doit pas être joignable
+  du réseau local (par défaut KoboldCpp écoute sur toutes les interfaces). La page appelle donc
+  `127.0.0.1`, pas `localhost` (qui peut se résoudre en IPv6).
+- Régénérer un `.kcpps` : relancer `koboldcpp.exe` avec les options voulues et
+  `--exportconfig configs\<nom>.kcpps` (chemins absolus), puis remettre `quiet`, `skiplauncher`
+  et `usecuda: ["normal","mmq"]` (l'export écrit `usecuda: []`, que le code teste comme faux).
 - `generer.html` est la page maison, en français. Elle lit le modèle chargé
   (`/sdapi/v1/options`) et applique ses réglages (`PROFILS`). Onglet **Créer** : description +
   format (ratio et résolution affichés). Onglet **Retoucher** : image (clic, glisser ou
-  Ctrl + V) + consigne ; « Retoucher cette image » enchaîne sur un résultat. Grisé avec Z-Image.
+  Ctrl + V) + consigne ; « Retoucher cette image » enchaîne sur un résultat. Grisé en rapide.
 - Ouverte en `file://` : KoboldCpp accepte l'origine `null` (CORS). Pour la piloter dans le
   navigateur de Claude, la servir en HTTP (`python -m http.server`) : le panneau ne manipule pas
   les fichiers locaux.
@@ -49,6 +61,10 @@ en anglais, une cerise dans les deux cas. `generer.html` fait donc traduire la d
   consigne : « Robots & impression 3D » → "Robots & 3D printing"). Repère perdu → description
   envoyée sans traduction.
 - La traduction s'affiche sous le bouton (« Envoyé au modèle : … »).
+- Consigne « anglais idiomatique » : sans elle, « chat roux » → "red cat" au lieu de
+  "ginger cat". Limite connue du Qwen3-4B Q4 sur le vocabulaire pointu : « cheval bai » →
+  "white horse" (un bai est brun). Piste : un traducteur plus gros sur le processeur, si la RAM
+  le permet (la VM Hyper-V en prend une bonne part).
 
 ## Mémoire (16 Go de VRAM, RAM juste à cause de la VM Hyper-V)
 
@@ -58,7 +74,7 @@ en anglais, une cerise dans les deux cas. `generer.html` fait donc traduire la d
 | Z-Image | ~13,4 Go en génération | tout sur la carte, traducteur Qwen3-4B Q8 compris (le même fichier sert d'encodeur, chargé deux fois par deux moteurs) |
 
 ⚠️ Avec `--gpulayers 0`, KoboldCpp désactive CUDA pour **tout**, image comprise (15,5 Go en
-RAM, carte vide) : **`--usecuda` est indispensable** dans le lanceur Qwen-Image.
+RAM, carte vide) : **`usecuda` est indispensable** dans `qualite.kcpps`.
 
 Le temps d'une retouche vient de la diffusion (8,9 s/étape contre 3,6 en création : l'image de
 référence allonge la séquence), pas de l'encodeur : le passer sur la carte ne gagnerait rien et

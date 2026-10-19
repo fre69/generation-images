@@ -17,6 +17,11 @@
   h1 { font-size:20px; margin:0 0 4px; }
   .carte { background:var(--carte); border:1px solid var(--bord); border-radius:12px; padding:18px; }
   #modele { font-size:12.5px; color:var(--doux); margin-bottom:12px; }
+  .choix { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:14px; }
+  .choix button { background:var(--fond); color:var(--texte); border:1px solid var(--bord); padding:6px; font-size:14px; }
+  .choix button small { display:block; color:var(--doux); font-size:11.5px; }
+  .choix button.actif { border-color:var(--accent); outline:1px solid var(--accent); font-weight:600; }
+  .choix button:disabled { cursor:wait; }
   .onglets { display:flex; gap:6px; margin-bottom:14px; }
   .onglets button { flex:1; background:var(--fond); color:var(--texte); border:1px solid var(--bord); padding:8px; }
   .onglets button.actif { border-color:var(--accent); outline:1px solid var(--accent); font-weight:600; }
@@ -54,6 +59,10 @@
   <section class="carte">
     <h1>Générer une image</h1>
     <div id="modele">Connexion au générateur…</div>
+    <div class="choix" id="choixModele" hidden>
+      <button data-config="qualite.kcpps">Qualité<small>Qwen-Image · ~2 min · retouche</small></button>
+      <button data-config="rapide.kcpps">Rapide<small>Z-Image · ~18 s</small></button>
+    </div>
     <div class="onglets">
       <button id="ongletCreer" class="actif">Créer</button>
       <button id="ongletRetoucher">Retoucher une image</button>
@@ -93,15 +102,17 @@
 </main>
 
 <script>
-const SERVEUR = "http://localhost:5001";
+// 127.0.0.1 et non localhost : le serveur n'écoute que sur IPv4 local (--host 127.0.0.1).
+const SERVEUR = "http://127.0.0.1:5001";
 
-// Réglages propres à chaque modèle, choisis d'après celui que le lanceur a chargé (voir CLAUDE.md).
+// Réglages propres à chaque modèle, choisis d'après celui qui est chargé (voir CLAUDE.md).
+// config : fichier de configs\ que le mode admin de KoboldCpp charge pour basculer.
 // duree : estimation affichée pendant l'attente, en secondes.
 const PROFILS = [
-  { motif: /qwen_image/i, nom: "Qwen-Image 2.1 · qualité", steps: 30, cfg_scale: 6, retouche: true,
-    duree: { creer: 130, retoucher: 300 } },
-  { motif: /z_image/i, nom: "Z-Image Turbo · rapide", steps: 8, cfg_scale: 1, retouche: false,
-    duree: { creer: 18, retoucher: 0 } },
+  { motif: /qwen_image/i, config: "qualite.kcpps", nom: "Qwen-Image 2.1 · qualité", steps: 30, cfg_scale: 6,
+    retouche: true, duree: { creer: 130, retoucher: 300 } },
+  { motif: /z_image/i, config: "rapide.kcpps", nom: "Z-Image Turbo · rapide", steps: 8, cfg_scale: 1,
+    retouche: false, duree: { creer: 18, retoucher: 0 } },
 ];
 let profil = PROFILS[1];
 let mode = "creer";
@@ -109,8 +120,9 @@ let source = null;           // image à retoucher : { src, w, h }
 
 // Les encodeurs comprennent mal le français (« une cerise sur un gâteau » → des fraises) :
 // la description est d'abord traduite en anglais par Qwen3-4B, chargé comme modèle de texte.
-const CONSIGNE_TRADUCTION = "Translate the user's image description or editing instruction into English. " +
-  "Keep every detail, quantity, color and style exactly; add nothing, remove nothing. Keep placeholders such " +
+const CONSIGNE_TRADUCTION = "Translate the user's image description or editing instruction into natural, " +
+  "idiomatic English, using the words a native speaker would use (for example « chat roux » is a ginger cat, " +
+  "not a red cat). Keep every detail, quantity, color and style exactly; add nothing, remove nothing. Keep placeholders such " +
   "as [[1]] exactly as they are, at the right place. If the text is already in English, return it unchanged. " +
   "Reply with the English text only.";
 
@@ -119,16 +131,61 @@ let courante = null;
 
 function etat(txt, erreur = false) { $("etat").textContent = txt; $("etat").className = erreur ? "erreur" : ""; }
 
+async function modeleCharge() {
+  const o = await (await fetch(SERVEUR + "/sdapi/v1/options", { cache: "no-store" })).json();
+  return PROFILS.find((p) => p.motif.test(o.sd_model_checkpoint || ""));
+}
+
+function appliquerProfil() {
+  document.querySelectorAll("#choixModele button").forEach((b) => b.classList.toggle("actif", b.dataset.config === profil.config));
+  $("ongletRetoucher").disabled = !profil.retouche;
+  $("ongletRetoucher").title = profil.retouche ? "" : "La retouche demande la version qualité.";
+  if (!profil.retouche && mode === "retoucher") choisirMode("creer");
+  if (courante) $("retoucherResultat").hidden = !profil.retouche;
+}
+
 async function detecterModele() {
   try {
-    const o = await (await fetch(SERVEUR + "/sdapi/v1/options")).json();
-    profil = PROFILS.find((p) => p.motif.test(o.sd_model_checkpoint || "")) || profil;
-    $("modele").textContent = "Modèle : " + profil.nom;
+    profil = (await modeleCharge()) || profil;
+    // Bascule possible seulement si le serveur tourne en mode admin avec nos configurations.
+    const opts = await (await fetch(SERVEUR + "/api/admin/list_options", { cache: "no-store" })).json();
+    $("choixModele").hidden = !PROFILS.every((p) => opts.includes(p.config));
+    $("modele").textContent = $("choixModele").hidden ? "Modèle : " + profil.nom : "";
   } catch (e) {
     $("modele").textContent = "Générateur injoignable : lance « Générer des images » depuis le bureau.";
   }
-  $("ongletRetoucher").disabled = !profil.retouche;
-  $("ongletRetoucher").title = profil.retouche ? "" : "La retouche demande la version qualité (Generer-images.bat).";
+  appliquerProfil();
+}
+
+// Le mode admin de KoboldCpp décharge le modèle et charge l'autre configuration (~15 s) ;
+// le serveur reste sur le même port, on attend qu'il annonce le nouveau modèle.
+async function basculer(cible) {
+  if (cible.config === profil.config || $("generer").disabled) return;
+  $("generer").disabled = true;
+  document.querySelectorAll("#choixModele button").forEach((b) => (b.disabled = true));
+  const debut = Date.now();
+  const minuteur = setInterval(() => etat(`Chargement de ${cible.nom}… ${Math.round((Date.now() - debut) / 1000)} s`), 500);
+  try {
+    const r = await (await fetch(SERVEUR + "/api/admin/reload_config", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename: cible.config }),
+    })).json();
+    if (!r.success) throw new Error("le serveur a refusé le changement de modèle");
+    await new Promise((ok) => setTimeout(ok, 3000));   // laisse le temps de décharger l'ancien
+    while (Date.now() - debut < 180000) {
+      try { if ((await modeleCharge())?.config === cible.config) { profil = cible; break; } } catch (e) { /* redémarrage en cours */ }
+      await new Promise((ok) => setTimeout(ok, 1000));
+    }
+    if (profil !== cible) throw new Error("le nouveau modèle n'a pas répondu à temps");
+    etat(`${cible.nom} prêt (${Math.round((Date.now() - debut) / 1000)} s).`);
+  } catch (e) {
+    etat("Changement de modèle impossible : " + e.message, true);
+    try { profil = (await modeleCharge()) || profil; } catch (e2) {}
+  } finally {
+    clearInterval(minuteur);
+    $("generer").disabled = false;
+    document.querySelectorAll("#choixModele button").forEach((b) => (b.disabled = false));
+    appliquerProfil();
+  }
 }
 
 function choisirMode(m) {
@@ -272,6 +329,9 @@ function enregistrer() {
   a.href = courante.src; a.download = courante.nom; a.click();
 }
 
+document.querySelectorAll("#choixModele button").forEach((b) => {
+  b.onclick = () => basculer(PROFILS.find((p) => p.config === b.dataset.config));
+});
 $("ongletCreer").onclick = () => choisirMode("creer");
 $("ongletRetoucher").onclick = () => choisirMode("retoucher");
 $("generer").onclick = generer;
