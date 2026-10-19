@@ -1,0 +1,5 @@
+# Binaires et poids : se retéléchargent (voir CLAUDE.md)
+koboldcpp.exe
+models/
+# Images générées
+images/
