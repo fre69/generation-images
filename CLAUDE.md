@@ -100,6 +100,22 @@ Les modèles écrivent bien le texte demandé « entre guillemets », mais Z-Ima
 d'autres mots de la description (« site web pour un informaticien » → un écran marqué
 « Inuornaticient ») ou invente des sous-titres. Décrire la scène sans mots parasites.
 
+## Reconstruire après une perte de disque
+
+Dépôt privé GitHub **`fre69/generation-images`** : code, page, lanceur, configurations, doc.
+Les binaires et les modèles n'y sont pas (~38 Go) ; un script les retélécharge :
+
+```powershell
+git clone https://github.com/fre69/generation-images C:\PROJETS\generation-images
+powershell -ExecutionPolicy Bypass -File C:\PROJETS\generation-images\Telecharger-modeles.ps1
+```
+
+Le script saute ce qui est déjà présent (contrôle de taille), reprend un téléchargement
+interrompu et vérifie le SHA-256 de `koboldcpp.exe`. Puis recréer le raccourci bureau vers
+`Generer-images.bat` (fenêtre réduite, icône de `koboldcpp.exe`). Les `.kcpps` contiennent des
+chemins absolus en `C:\PROJETS\generation-images\` : cloner au même endroit, ou les régénérer.
+Toute nouvelle version d'un fichier ou de KoboldCpp doit être reportée dans le script.
+
 ## Fichiers (non versionnés, à retélécharger si besoin)
 
 | Fichier | Rôle | Source |
