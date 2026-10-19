@@ -39,6 +39,8 @@
   .formats input { display:none; }
   .formats input:checked + span { font-weight:600; }
   .formats label:has(input:checked) { border-color:var(--accent); outline:1px solid var(--accent); }
+  .formats label:has(input:disabled) { opacity:.45; cursor:not-allowed; }
+  .titreChoix { font-size:13px; color:var(--doux); margin:-4px 0 6px; }
   #source { border:2px dashed var(--bord); border-radius:8px; padding:12px; text-align:center; cursor:pointer;
             color:var(--doux); font-size:14px; margin-bottom:12px; }
   #source.survol { border-color:var(--accent); }
@@ -93,6 +95,12 @@
       <label><input type="radio" name="format" value="1344x768"><span>Bannière</span><small>16:9 · 1344×768</small></label>
       <label><input type="radio" name="format" value="768x1344"><span>Vertical</span><small>9:16 · 768×1344</small></label>
     </div>
+    <div class="titreChoix">Finition</div>
+    <div class="formats" id="finitions">
+      <label><input type="radio" name="finition" value="brouillon"><span>Brouillon</span><small data-etapes="20"></small></label>
+      <label><input type="radio" name="finition" value="normale" checked><span>Normale</span><small data-etapes="30"></small></label>
+      <label><input type="radio" name="finition" value="soignee"><span>Soignée</span><small data-etapes="50"></small></label>
+    </div>
     <button id="generer">Générer</button>
     <div id="etat"></div>
     <div id="envoye" class="aide"></div>
@@ -117,12 +125,19 @@ const SERVEUR = "http://127.0.0.1:5001";
 // config : fichier de configs\ que le mode admin de KoboldCpp charge pour basculer.
 // duree : estimation affichée pendant l'attente, en secondes.
 const PROFILS = [
+  // finitions : étapes au choix (Brouillon / Normale / Soignée). Durée estimée = fixe + étapes ×
+  // secondes par étape, mesurées : 3,6 s en création, 8,9 s en retouche (l'image de référence
+  // allonge la séquence) ; fixe = traduction, encodage, décodage.
   { motif: /qwen_image/i, config: "qualite.kcpps", nom: "Qwen-Image 2.1 · qualité", steps: 30, cfg_scale: 6,
-    retouche: true, duree: { creer: 130, retoucher: 300 } },
+    retouche: true, finitions: true, parEtape: { creer: 3.6, retoucher: 8.9 }, fixe: { creer: 20, retoucher: 35 } },
   { motif: /z_image/i, config: "rapide.kcpps", nom: "Z-Image Turbo · rapide", steps: 8, cfg_scale: 1,
-    retouche: false, duree: { creer: 18, retoucher: 0 } },
+    retouche: false, finitions: false, parEtape: { creer: 1.5, retoucher: 0 }, fixe: { creer: 6, retoucher: 0 } },
 ];
-let profil = PROFILS[1];
+// Au-delà de 50 étapes, Qwen-Image ne gagne plus rien de visible.
+const FINITIONS = { brouillon: 20, normale: 30, soignee: 50 };
+const etapes = () => profil.finitions ? FINITIONS[document.querySelector("input[name=finition]:checked").value] : profil.steps;
+const dureeEstimee = (m, n = etapes()) => Math.round(profil.fixe[m] + n * profil.parEtape[m]);
+let profil = PROFILS[0];      // celui du lanceur, tant que le serveur n'a rien dit
 let mode = "creer";
 let source = null;           // image à retoucher : { src, w, h }
 
@@ -139,30 +154,32 @@ let courante = null;
 
 function etat(txt, erreur = false) { $("etat").textContent = txt; $("etat").className = erreur ? "erreur" : ""; }
 
-// Profil du modèle chargé, ou null si aucun (sd_model_checkpoint vaut alors "inactive") :
-// carte libérée par le bouton, ou par KoboldCpp après 5 min sans génération (--adminunloadtimeout).
-let charge = true;
+// profil = modèle choisi ; enPlace = modèle réellement chargé, ou null si aucun (carte libérée par
+// le bouton, ou par KoboldCpp après 5 min sans génération : sd_model_checkpoint vaut "inactive").
+let enPlace = null, choixFait = false;
 async function modeleCharge() {
   const o = await (await fetch(SERVEUR + "/sdapi/v1/options", { cache: "no-store" })).json();
   return PROFILS.find((p) => p.motif.test(o.sd_model_checkpoint || "")) || null;
 }
 
 function appliquerProfil() {
-  $("liberer").hidden = !charge || $("choixModele").hidden;
-  $("etatCarte").textContent = charge ? ""
-    : "Carte graphique libérée. Le modèle se rechargera tout seul à la prochaine génération (~15 s de plus).";
+  $("liberer").hidden = !enPlace || $("choixModele").hidden;
+  $("etatCarte").textContent = !enPlace
+    ? "Carte graphique libérée. Le modèle se chargera à la prochaine génération (~15 s de plus)."
+    : enPlace !== profil ? `${profil.nom.split(" ·")[0]} sera chargé à la prochaine génération (~15 s de plus).` : "";
   document.querySelectorAll("#choixModele button").forEach((b) => b.classList.toggle("actif", b.dataset.config === profil.config));
   $("ongletRetoucher").disabled = !profil.retouche;
   $("ongletRetoucher").title = profil.retouche ? "" : "La retouche demande la version qualité.";
+  majFinitions();
   if (!profil.retouche && mode === "retoucher") choisirMode("creer");
   if (courante) $("retoucherResultat").hidden = !profil.retouche;
 }
 
 async function detecterModele() {
   try {
-    const p = await modeleCharge();
-    charge = !!p;
-    profil = p || profil;      // déchargé : on garde le dernier choix, rechargé à la génération
+    enPlace = await modeleCharge();
+    // À l'ouverture, le choix suit le modèle en place ; ensuite, il n'appartient qu'à l'utilisateur.
+    if (!choixFait && enPlace) profil = enPlace;
     // Bascule possible seulement si le serveur tourne en mode admin avec nos configurations.
     const opts = await (await fetch(SERVEUR + "/api/admin/list_options", { cache: "no-store" })).json();
     $("choixModele").hidden = !PROFILS.every((p) => opts.includes(p.config));
@@ -182,13 +199,18 @@ async function charger(cible) {
   const debut = Date.now();
   const minuteur = setInterval(() => etat(`Chargement de ${cible.nom}… ${Math.round((Date.now() - debut) / 1000)} s`), 500);
   try {
+    // reload_config ne remet pas à zéro le délai d'inactivité (--adminunloadtimeout) : après plus
+    // de 5 min sans génération, KoboldCpp redéchargeait le modèle 3 s après l'avoir rechargé.
+    // check_state, lui, le remet à zéro (et répond même sans modèle chargé).
+    await fetch(SERVEUR + "/api/admin/check_state", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+      .catch(() => {});
     const r = await (await fetch(SERVEUR + "/api/admin/reload_config", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename: cible.config }),
     })).json();
     if (!r.success) throw new Error("le serveur a refusé le changement de modèle");
     await pause(3000);   // laisse le temps de décharger l'ancien
     while (Date.now() - debut < 180000) {
-      try { if ((await modeleCharge())?.config === cible.config) { profil = cible; charge = true; return; } } catch (e) { /* redémarrage en cours */ }
+      try { if ((await modeleCharge())?.config === cible.config) { enPlace = cible; return; } } catch (e) { /* redémarrage en cours */ }
       await pause(1000);
     }
     throw new Error("le modèle n'a pas répondu à temps");
@@ -202,20 +224,13 @@ function verrouiller(oui) {
   document.querySelectorAll("#choixModele button").forEach((b) => (b.disabled = oui));
 }
 
-async function basculer(cible) {
-  if ((cible.config === profil.config && charge) || $("generer").disabled) return;
-  verrouiller(true);
-  const debut = Date.now();
-  try {
-    await charger(cible);
-    etat(`${cible.nom} prêt (${Math.round((Date.now() - debut) / 1000)} s).`);
-  } catch (e) {
-    etat("Changement de modèle impossible : " + e.message, true);
-    try { const p = await modeleCharge(); charge = !!p; profil = p || profil; } catch (e2) {}
-  } finally {
-    verrouiller(false);
-    appliquerProfil();
-  }
+// Qualité / Rapide ne fait que choisir : le chargement attend le clic sur Générer, et seulement
+// s'il faut (aucun modèle en place, ou l'autre). Rien n'occupe la carte pour un simple choix.
+function basculer(cible) {
+  if ($("generer").disabled) return;
+  profil = cible; choixFait = true;
+  etat("");
+  appliquerProfil();
 }
 
 // Décharge le modèle (unload_model) : la VRAM est rendue, le serveur reste lancé.
@@ -228,7 +243,7 @@ async function liberer() {
     })).json();
     if (!r.success) throw new Error("refusé par le serveur");
     etat("Libération de la carte graphique…");
-    for (let i = 0; i < 30 && charge; i++) { await pause(1000); try { charge = !!(await modeleCharge()); } catch (e) {} }
+    for (let i = 0; i < 30 && enPlace; i++) { await pause(1000); try { enPlace = await modeleCharge(); } catch (e) {} }
     etat("");
   } catch (e) {
     etat("Impossible de libérer la carte : " + e.message, true);
@@ -238,8 +253,21 @@ async function liberer() {
   }
 }
 
+// Durées affichées sous chaque finition, selon le mode ; grisé en Rapide (Z-Image Turbo est
+// distillé pour 8 étapes, en ajouter ne l'améliore pas).
+function majFinitions() {
+  document.querySelectorAll("#finitions input").forEach((i) => {
+    i.disabled = !profil.finitions;
+    i.closest("label").title = profil.finitions ? "" : "Réglage du mode Qualité : le mode Rapide a une finition fixe.";
+  });
+  document.querySelectorAll("#finitions small").forEach((s) => {
+    s.textContent = profil.finitions ? `~${fmtDuree(dureeEstimee(mode, Number(s.dataset.etapes)))}` : "—";
+  });
+}
+
 function choisirMode(m) {
   mode = m;
+  majFinitions();
   $("ongletCreer").classList.toggle("actif", m === "creer");
   $("ongletRetoucher").classList.toggle("actif", m === "retoucher");
   $("zoneRetouche").hidden = m !== "retoucher";
@@ -338,16 +366,17 @@ async function generer() {
   const [width, height] = mode === "retoucher" ? [source.w, source.h]
     : document.querySelector("input[name=format]:checked").value.split("x").map(Number);
   verrouiller(true);
-  // Modèle déchargé (bouton ou délai d'inactivité) : on recharge le dernier choisi avant de générer.
+  // Le modèle choisi n'est pas en place (carte libérée, ou l'autre modèle chargé) : on le charge.
   try {
-    if (!(await modeleCharge())) { charge = false; appliquerProfil(); await charger(profil); appliquerProfil(); }
+    enPlace = await modeleCharge();
+    if (enPlace !== profil) { await charger(profil); appliquerProfil(); }
   } catch (e) {
     etat("Impossible de recharger le modèle : " + e.message +
       ". Si Ollama occupe la carte graphique, ferme-le ou attends qu'il libère la mémoire.", true);
     verrouiller(false); appliquerProfil();
     return;
   }
-  const estime = profil.duree[mode];
+  const estime = dureeEstimee(mode);
   const debut = Date.now();
   const minuteur = setInterval(() => {
     const ecoule = Math.round((Date.now() - debut) / 1000);
@@ -357,7 +386,7 @@ async function generer() {
   try {
     const anglais = await traduire(prompt);
     $("envoye").textContent = anglais !== prompt ? "Envoyé au modèle : " + anglais : "";
-    const corps = { prompt: anglais, width, height, seed: -1, steps: profil.steps, cfg_scale: profil.cfg_scale, sampler_name: "euler" };
+    const corps = { prompt: anglais, width, height, seed: -1, steps: etapes(), cfg_scale: profil.cfg_scale, sampler_name: "euler" };
     if (mode === "retoucher") corps.extra_images = [source.src.split(",")[1]];
     const r = await fetch(SERVEUR + "/sdapi/v1/txt2img", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps),

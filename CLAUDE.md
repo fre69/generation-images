@@ -21,10 +21,17 @@ commande arrête le serveur** et libère la VRAM — à faire avant de relancer 
 modèle.
 
 - **Bascule de modèle à chaud** : le lanceur démarre KoboldCpp en mode admin
-  (`--admin --admindir configs`). Les boutons Qualité / Rapide de la page appellent
-  `POST /api/admin/reload_config {"filename": "rapide.kcpps"}` : KoboldCpp décharge le modèle et
-  recharge l'autre configuration (~11 s), sur le même port ; la page attend que
-  `/sdapi/v1/options` annonce le nouveau modèle. Port, hôte et mode admin sont conservés d'une
+  (`--admin --admindir configs`). Les boutons Qualité / Rapide **ne font que choisir** ; au clic
+  sur Générer, si le modèle choisi n'est pas celui en place (ou si la carte est libérée), la page
+  appelle `POST /api/admin/reload_config {"filename": "rapide.kcpps"}` : KoboldCpp décharge le
+  modèle et recharge l'autre configuration (~11 s), sur le même port ; la page attend que
+  `/sdapi/v1/options` annonce le nouveau modèle. Charger dès le clic sur le bouton occupait la
+  carte pour un simple choix.
+- ⚠️ `reload_config` **ne remet pas à zéro le délai d'inactivité** : après plus de 5 min sans
+  génération, KoboldCpp redéchargeait le modèle 3 s après l'avoir rechargé (sablier sans fin).
+  La page appelle donc d'abord `POST /api/admin/check_state`, qui remet le délai à zéro et
+  répond même sans modèle chargé. Dans `koboldcpp.py`, la branche `reload_config` est traitée
+  avant la mise à jour de `last_active_timestamp`, `check_state` après. Port, hôte et mode admin sont conservés d'une
   configuration à l'autre (`protected_args` dans `koboldcpp.py`) : ils restent dans le lanceur,
   le reste (modèles, couches GPU, `usecuda`, `quiet`) vit dans les `.kcpps`.
 - **Libérer la VRAM** sans fermer le serveur : bouton « Libérer la carte graphique » de la page
@@ -104,11 +111,15 @@ ne tiendrait pas.
 
 | | Qwen-Image 2.1 | Z-Image Turbo |
 |---|---|---|
-| Étapes | **30** | **8** (distillé : plus n'améliore rien) |
+| Étapes | **20 / 30 / 50** selon la finition choisie (Brouillon / Normale / Soignée) | **8**, fixe (distillé : plus n'améliore rien ; finition grisée) |
 | CFG | **6** | **1** (au-delà l'image brûle) |
 | Échantillonneur | euler | euler |
 | Taille | ~1 Mpx, **multiples de 32** | ~1 Mpx, multiples de 16 |
 | Retouche | image en `extra_images` (base64) + consigne dans `prompt` | non |
+
+Durée affichée sous chaque finition et pendant l'attente : `fixe + étapes × s/étape` (`PROFILS`),
+mesuré à 3,6 s/étape en création et 8,9 en retouche (Brouillon : 1 min 32 estimée, 1 min 31
+mesurée). Au-delà de 50 étapes, Qwen-Image ne gagne plus rien de visible.
 
 Les formats de la page (1024×1024, 1248×832, 832×1248, 1344×768, 768×1344) conviennent aux deux.
 En retouche, la sortie garde les proportions de l'image d'origine, ramenée à ~1 Mpx et aux
