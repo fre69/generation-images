@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Générer une image</title>
 <style>
-  :root { --fond:#f4f3ef; --carte:#fff; --texte:#222; --doux:#777; --bord:#ddd; --accent:#2f6b4f; --accent-texte:#fff; }
+  :root { --fond:#f4f3ef; --carte:#fff; --texte:#222; --doux:#777; --bord:#ddd; --accent:#2f6b4f; --accent-texte:#fff; --danger:#b23b2e; }
   @media (prefers-color-scheme: dark) {
-    :root { --fond:#18191b; --carte:#232427; --texte:#e8e8e8; --doux:#999; --bord:#3a3b3f; --accent:#4f9a74; }
+    :root { --fond:#18191b; --carte:#232427; --texte:#e8e8e8; --doux:#999; --bord:#3a3b3f; --accent:#4f9a74; --danger:#b8473b; }
   }
   * { box-sizing: border-box; }
   [hidden] { display:none !important; }
@@ -24,8 +24,9 @@
   .choix button:disabled { cursor:wait; }
   .carteGraphique { font-size:12.5px; color:var(--doux); margin-top:8px; }
   .carteGraphique:empty { display:none; }
-  #liberer { background:none; color:var(--doux); border:1px solid var(--bord); padding:4px 10px; font-size:12.5px; }
-  #liberer:hover { color:var(--texte); }
+  #liberer { display:block; width:100%; margin-top:8px; background:var(--danger); color:#fff; font-weight:600; font-size:17px; }
+  #liberer:hover { filter:brightness(1.1); }
+  #liberer:disabled { opacity:.5; cursor:wait; }
   .onglets { display:flex; gap:6px; margin-bottom:14px; }
   .onglets button { flex:1; background:var(--fond); color:var(--texte); border:1px solid var(--bord); padding:8px; }
   .onglets button.actif { border-color:var(--accent); outline:1px solid var(--accent); font-weight:600; }
