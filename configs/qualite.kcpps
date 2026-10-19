@@ -128,7 +128,7 @@
  "sdllm": "C:\\PROJETS\\generation-images\\models\\Qwen3VL-8B-Instruct-Q4_K_M.gguf",
  "sdthreads": 0,
  "sdtiledvae": 512,
- "sdupscaler": "",
+ "sdupscaler": "C:\\PROJETS\\generation-images\\models\\RealESRGAN_x4plus.safetensors",
  "sdvae": "C:\\PROJETS\\generation-images\\models\\qwen_image_2.1_vae_bf16.safetensors",
  "sdvaeauto": false,
  "sdvaedevice": -1,

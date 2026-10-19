@@ -22,7 +22,8 @@ $modeles = @(
     @('Qwen3-4B-Instruct-2507-Q4_K_M.gguf',    "$hf/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf", 2497281120),
     @('z_image_turbo-Q8_0.gguf',               "$hf/leejet/Z-Image-Turbo-GGUF/resolve/main/z_image_turbo-Q8_0.gguf", 6577440704),
     @('Qwen3-4B-Instruct-2507-Q8_0.gguf',      "$hf/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q8_0.gguf", 4280405600),
-    @('ae.safetensors',                        "$hf/camenduru/FLUX.1-dev/resolve/main/ae.safetensors", 335304388)
+    @('ae.safetensors',                        "$hf/camenduru/FLUX.1-dev/resolve/main/ae.safetensors", 335304388),
+    @('RealESRGAN_x4plus.safetensors',         "$hf/Comfy-Org/Real-ESRGAN_repackaged/resolve/main/RealESRGAN_x4plus.safetensors", 66857836)
 )
 
 function Telecharger($url, $dest) {

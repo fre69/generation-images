@@ -22,7 +22,7 @@
   .choix button small { display:block; color:var(--doux); font-size:11.5px; }
   .choix button.actif { border-color:var(--accent); outline:1px solid var(--accent); font-weight:600; }
   .choix button:disabled { cursor:wait; }
-  .carteGraphique { font-size:12.5px; color:var(--doux); margin:-6px 0 14px; }
+  .carteGraphique { font-size:12.5px; color:var(--doux); margin-top:8px; }
   .carteGraphique:empty { display:none; }
   #liberer { background:none; color:var(--doux); border:1px solid var(--bord); padding:4px 10px; font-size:12.5px; }
   #liberer:hover { color:var(--texte); }
@@ -41,6 +41,10 @@
   .formats label:has(input:checked) { border-color:var(--accent); outline:1px solid var(--accent); }
   .formats label:has(input:disabled) { opacity:.45; cursor:not-allowed; }
   .titreChoix { font-size:13px; color:var(--doux); margin:-4px 0 6px; }
+  .caseAgrandir { display:block; font-size:14px; margin:-4px 0 14px; cursor:pointer; }
+  #agrandirSource { width:100%; margin:-4px 0 12px; background:var(--fond); color:var(--texte); border:1px solid var(--bord); padding:8px; font-size:14px; }
+  #agrandirSource:disabled { opacity:.5; cursor:not-allowed; }
+  .caseAgrandir small { color:var(--doux); font-size:12px; }
   #source { border:2px dashed var(--bord); border-radius:8px; padding:12px; text-align:center; cursor:pointer;
             color:var(--doux); font-size:14px; margin-bottom:12px; }
   #source.survol { border-color:var(--accent); }
@@ -69,10 +73,6 @@
       <button data-config="qualite.kcpps">Qualité<small>Qwen-Image · ~2 min · retouche</small></button>
       <button data-config="rapide.kcpps">Rapide<small>Z-Image · ~18 s</small></button>
     </div>
-    <div class="carteGraphique">
-      <span id="etatCarte"></span>
-      <button id="liberer" hidden title="Rend la mémoire de la carte graphique (pour Ollama, un jeu…). Le modèle se recharge à la génération suivante. Automatique après 5 min sans génération.">Libérer la carte graphique</button>
-    </div>
     <div class="onglets">
       <button id="ongletCreer" class="actif">Créer</button>
       <button id="ongletRetoucher">Retoucher une image</button>
@@ -81,6 +81,7 @@
     <div id="zoneRetouche" hidden>
       <div id="source" tabindex="0">Clique, glisse une image ici ou colle-la (Ctrl + V).</div>
       <input type="file" id="fichier" accept="image/*" hidden>
+      <button id="agrandirSource" hidden title="Agrandit l'image telle quelle, sans retouche : idéal pour une petite image pixelisée. L'original est envoyé, sans réduction.">Agrandir x4 sans retoucher</button>
     </div>
 
     <div class="aide" id="aideTexte"></div>
@@ -101,8 +102,15 @@
       <label><input type="radio" name="finition" value="normale" checked><span>Normale</span><small data-etapes="30"></small></label>
       <label><input type="radio" name="finition" value="soignee"><span>Soignée</span><small data-etapes="50"></small></label>
     </div>
+    <label class="caseAgrandir" title="Quadruple la définition après la génération : 1024×1024 devient 4096×4096. Pour un grand bandeau ou une impression.">
+      <input type="checkbox" id="agrandir"> Agrandir x4 <small id="tailleAgrandie"></small>
+    </label>
     <button id="generer">Générer</button>
     <div id="etat"></div>
+    <div class="carteGraphique">
+      <span id="etatCarte"></span>
+      <button id="liberer" hidden title="Rend la mémoire de la carte graphique (pour Ollama, un jeu…). Le modèle se recharge à la génération suivante. Automatique après 5 min sans génération.">Libérer la carte graphique</button>
+    </div>
     <div id="envoye" class="aide"></div>
   </section>
 
@@ -111,6 +119,7 @@
     <div class="actions" id="actions" hidden>
       <button id="enregistrer">Enregistrer l'image</button>
       <button id="refaire">Autre version</button>
+      <button id="agrandirResultat" title="Quadruple la définition de cette image (~30 s).">Agrandir x4</button>
       <button id="retoucherResultat">Retoucher cette image</button>
     </div>
     <div id="historique"></div>
@@ -221,6 +230,8 @@ async function charger(cible) {
 
 function verrouiller(oui) {
   $("generer").disabled = oui; $("liberer").disabled = oui;
+  $("agrandirResultat").disabled = oui;
+  if (source) $("agrandirSource").disabled = oui || source.orig.w * source.orig.h > MAX_AGRANDIR_SEUL;
   document.querySelectorAll("#choixModele button").forEach((b) => (b.disabled = oui));
 }
 
@@ -268,6 +279,7 @@ function majFinitions() {
 function choisirMode(m) {
   mode = m;
   majFinitions();
+  majTailleAgrandie();
   $("ongletCreer").classList.toggle("actif", m === "creer");
   $("ongletRetoucher").classList.toggle("actif", m === "retoucher");
   $("zoneRetouche").hidden = m !== "retoucher";
@@ -294,7 +306,11 @@ function preparerSource(src) {
       const [w, h] = tailleRetouche(img.naturalWidth, img.naturalHeight);
       const c = document.createElement("canvas"); c.width = w; c.height = h;
       c.getContext("2d").drawImage(img, 0, 0, w, h);
-      ok({ src: c.toDataURL("image/png"), w, h, origine: `${img.naturalWidth}×${img.naturalHeight}` });
+      // L'original, en PNG à sa taille réelle, sert à l'agrandissement seul (sans retouche).
+      const o = document.createElement("canvas"); o.width = img.naturalWidth; o.height = img.naturalHeight;
+      o.getContext("2d").drawImage(img, 0, 0);
+      ok({ src: c.toDataURL("image/png"), w, h, origine: `${img.naturalWidth}×${img.naturalHeight}`,
+        orig: { src: o.toDataURL("image/png"), w: img.naturalWidth, h: img.naturalHeight } });
     };
     img.onerror = () => ko(new Error("image illisible"));
     img.src = src;
@@ -306,6 +322,12 @@ async function definirSource(src) {
     source = await preparerSource(src);
     $("source").innerHTML = `<img src="${source.src}" alt="Image à retoucher">` +
       `Image d'origine ${source.origine} → retouchée en ${source.w}×${source.h}. Clique pour en changer.`;
+    const trop = source.orig.w * source.orig.h > MAX_AGRANDIR_SEUL;
+    $("agrandirSource").hidden = false;
+    $("agrandirSource").disabled = trop;
+    $("agrandirSource").textContent = trop ? "Agrandir x4 : image déjà assez grande"
+      : `Agrandir x4 sans retoucher → ${source.orig.w * 4}×${source.orig.h * 4} (~30 s)`;
+    majTailleAgrandie();
   } catch (e) { etat("Impossible de lire cette image.", true); }
 }
 
@@ -354,6 +376,7 @@ function afficher(img) {
   $("resultat").appendChild(el);
   $("actions").hidden = false;
   $("retoucherResultat").hidden = !profil.retouche;
+  $("agrandirResultat").hidden = !!img.agrandie;
   document.querySelectorAll("#historique img").forEach((m) => m.classList.toggle("actif", m.dataset.src === img.src));
 }
 
@@ -366,17 +389,8 @@ async function generer() {
   const [width, height] = mode === "retoucher" ? [source.w, source.h]
     : document.querySelector("input[name=format]:checked").value.split("x").map(Number);
   verrouiller(true);
-  // Le modèle choisi n'est pas en place (carte libérée, ou l'autre modèle chargé) : on le charge.
-  try {
-    enPlace = await modeleCharge();
-    if (enPlace !== profil) { await charger(profil); appliquerProfil(); }
-  } catch (e) {
-    etat("Impossible de recharger le modèle : " + e.message +
-      ". Si Ollama occupe la carte graphique, ferme-le ou attends qu'il libère la mémoire.", true);
-    verrouiller(false); appliquerProfil();
-    return;
-  }
-  const estime = dureeEstimee(mode);
+  if (!(await assurerModele())) { verrouiller(false); return; }
+  const estime = dureeEstimee(mode) + ($("agrandir").checked ? DUREE_AGRANDIR : 0);
   const debut = Date.now();
   const minuteur = setInterval(() => {
     const ecoule = Math.round((Date.now() - debut) / 1000);
@@ -394,19 +408,86 @@ async function generer() {
     if (!r.ok) throw new Error("le serveur a répondu " + r.status);
     const d = await r.json();
     if (!d.images || !d.images[0]) throw new Error("aucune image reçue");
-    const img = { src: "data:image/png;base64," + d.images[0], prompt, nom: nomFichier(prompt), mode, source };
-    const vignette = document.createElement("img");
-    vignette.src = img.src; vignette.dataset.src = img.src; vignette.title = prompt;
-    vignette.onclick = () => afficher(img);
-    $("historique").prepend(vignette);
-    afficher(img);
-    etat(`Terminé en ${fmtDuree(Math.round((Date.now() - debut) / 1000))} — image de ${width}×${height} px.`);
+    let img = { src: "data:image/png;base64," + d.images[0], prompt, nom: nomFichier(prompt), mode, source, w: width, h: height };
+    if ($("agrandir").checked) img = await agrandir(img);
+    ajouterResultat(img);
+    etat(`Terminé en ${fmtDuree(Math.round((Date.now() - debut) / 1000))} — image de ${img.w}×${img.h} px.`);
   } catch (e) {
     etat(e instanceof TypeError
       ? "Le générateur ne répond pas : relance « Générer des images » depuis le bureau."
       : "Échec : " + e.message, true);
   } finally {
     clearInterval(minuteur);
+    verrouiller(false);
+  }
+}
+
+// Charge le modèle choisi s'il n'est pas en place (carte libérée, ou l'autre modèle chargé).
+// Renvoie false, message affiché, si c'est impossible.
+async function assurerModele() {
+  try {
+    enPlace = await modeleCharge();
+    if (enPlace !== profil) { await charger(profil); appliquerProfil(); }
+    return true;
+  } catch (e) {
+    etat("Impossible de charger le modèle : " + e.message +
+      ". Si Ollama occupe la carte graphique, ferme-le ou attends qu'il libère la mémoire.", true);
+    appliquerProfil();
+    return false;
+  }
+}
+
+function ajouterResultat(img) {
+  const vignette = document.createElement("img");
+  vignette.src = img.src; vignette.dataset.src = img.src; vignette.title = img.prompt;
+  vignette.onclick = () => afficher(img);
+  $("historique").prepend(vignette);
+  afficher(img);
+}
+
+// Agrandissement par ESRGAN (RealESRGAN x4plus, --sdupscaler des configurations), ~30 s pour 1 Mpx.
+// KoboldCpp ignore upscaling_resize et agrandit toujours x4, le facteur du modèle : 1024 → 4096
+// (PNG d'une vingtaine de Mo). Choix de François : garder le x4, il réduit lui-même au besoin.
+const DUREE_AGRANDIR = 35;
+async function agrandir(img) {
+  const debut = Date.now();
+  const minuteur = setInterval(() => etat(`Agrandissement x4… ${Math.round((Date.now() - debut) / 1000)} s`), 500);
+  try {
+    const r = await fetch(SERVEUR + "/sdapi/v1/extra-single-image", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ image: img.src.split(",")[1] }),
+    });
+    if (!r.ok) throw new Error("le serveur a répondu " + r.status);
+    const x4 = (await r.json()).image;
+    if (!x4) throw new Error("aucune image reçue");
+    return { ...img, src: "data:image/png;base64," + x4, w: img.w * 4, h: img.h * 4, agrandie: true,
+      nom: img.nom.replace(/\.png$/, "_x4.png") };
+  } finally {
+    clearInterval(minuteur);
+  }
+}
+
+// Agrandissement seul d'une image fournie : l'original est envoyé tel quel, jusqu'à ~1,5 Mpx
+// (au-delà, l'image n'est pas pixelisée et le x4 dépasserait 5000 px de côté).
+const MAX_AGRANDIR_SEUL = 1.5e6;
+function agrandirSource() {
+  if (!source || source.orig.w * source.orig.h > MAX_AGRANDIR_SEUL) return;
+  agrandirResultat({ src: source.orig.src, w: source.orig.w, h: source.orig.h, prompt: "Image agrandie",
+    nom: nomFichier("image-agrandie"), mode: "retoucher", source });
+}
+
+async function agrandirResultat(cible = courante) {
+  if (!cible || cible.agrandie || $("generer").disabled) return;
+  verrouiller(true);
+  try {
+    if (!(await assurerModele())) return;
+    const debut = Date.now();
+    const img = await agrandir(cible);
+    ajouterResultat(img);
+    etat(`Agrandie en ${fmtDuree(Math.round((Date.now() - debut) / 1000))} — image de ${img.w}×${img.h} px.`);
+  } catch (e) {
+    etat("Agrandissement impossible : " + e.message, true);
+  } finally {
     verrouiller(false);
   }
 }
@@ -421,6 +502,15 @@ document.querySelectorAll("#choixModele button").forEach((b) => {
   b.onclick = () => basculer(PROFILS.find((p) => p.config === b.dataset.config));
 });
 $("liberer").onclick = liberer;
+$("agrandirResultat").onclick = () => agrandirResultat();
+$("agrandirSource").onclick = agrandirSource;
+// Taille obtenue avec la case cochée, selon le format (ou l'image à retoucher).
+function majTailleAgrandie() {
+  const [w, h] = mode === "retoucher" ? (source ? [source.w, source.h] : [0, 0])
+    : document.querySelector("input[name=format]:checked").value.split("x").map(Number);
+  $("tailleAgrandie").textContent = w ? `(${w * 4}×${h * 4} px, ~${DUREE_AGRANDIR - 5} s de plus)` : "(~30 s de plus)";
+}
+document.querySelectorAll("input[name=format]").forEach((i) => (i.onchange = majTailleAgrandie));
 // Suit le déchargement automatique ; une lecture (GET) ne remet pas le délai d'inactivité à zéro.
 setInterval(() => { if (!$("generer").disabled) detecterModele(); }, 30000);
 $("ongletCreer").onclick = () => choisirMode("creer");

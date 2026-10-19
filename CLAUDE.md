@@ -121,6 +121,16 @@ Durée affichée sous chaque finition et pendant l'attente : `fixe + étapes × 
 mesuré à 3,6 s/étape en création et 8,9 en retouche (Brouillon : 1 min 32 estimée, 1 min 31
 mesurée). Au-delà de 50 étapes, Qwen-Image ne gagne plus rien de visible.
 
+**Agrandir x4** (ESRGAN, `--sdupscaler` dans les deux `.kcpps`) : case sous la finition
+(agrandit le résultat juste après la génération), bouton sous un résultat, et bouton « Agrandir
+x4 sans retoucher » dans l'onglet Retoucher (l'image fournie, sans retouche, pour une petite
+image pixelisée). `POST /sdapi/v1/extra-single-image {"image": b64}`. KoboldCpp **ignore
+`upscaling_resize`** et agrandit toujours x4, le facteur du modèle : 1024 → 4096 (~20 Mo en
+PNG) ; choix de François, on garde le x4 sans réduire. ~30 s pour 1 Mpx, 3 s pour 278×416 ;
+pic de VRAM 10,8 Go en Qualité. L'agrandissement seul envoie l'original non réduit, limité à
+1,5 Mpx (au-delà l'image n'est pas pixelisée et le x4 dépasserait 5000 px de côté). ESRGAN
+lisse un peu les textures très fines ; les contours et le texte deviennent nets.
+
 Les formats de la page (1024×1024, 1248×832, 832×1248, 1344×768, 768×1344) conviennent aux deux.
 En retouche, la sortie garde les proportions de l'image d'origine, ramenée à ~1 Mpx et aux
 multiples de 32 (l'image est redimensionnée dans le navigateur avant l'envoi). Au-delà d'~1 Mpx,
@@ -160,6 +170,7 @@ Toute nouvelle version d'un fichier ou de KoboldCpp doit être reportée dans le
 | `models/z_image_turbo-Q8_0.gguf` | Z-Image : diffusion | `leejet/Z-Image-Turbo-GGUF` |
 | `models/Qwen3-4B-Instruct-2507-Q8_0.gguf` | Z-Image : encodeur **et** traducteur | `unsloth/Qwen3-4B-Instruct-2507-GGUF` |
 | `models/ae.safetensors` | Z-Image : VAE (celui de FLUX.1) | `camenduru/FLUX.1-dev` (miroir non restreint) |
+| `models/RealESRGAN_x4plus.safetensors` | agrandisseur x4 (les deux modes) | `Comfy-Org/Real-ESRGAN_repackaged` — la version safetensors ; KoboldCpp propose un `.pth` (pickle), refusé ici |
 
 Uniquement des formats **GGUF / safetensors** : de la donnée pure, rien d'exécuté au
 chargement. Ne jamais ajouter de `.ckpt` / `.pt` / `.bin` PyTorch (pickle, peut contenir du
