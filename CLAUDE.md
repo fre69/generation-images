@@ -148,7 +148,7 @@ d'autres mots de la description (« site web pour un informaticien » → un éc
 
 ## Reconstruire après une perte de disque
 
-Dépôt privé GitHub **`fre69/generation-images`** : code, page, lanceur, configurations, doc.
+Dépôt public GitHub **`fre69/generation-images`** (aucun secret : rien à protéger) : code, page, lanceur, configurations, doc.
 Les binaires et les modèles n'y sont pas (~38 Go) ; un script les retélécharge :
 
 ```powershell
